@@ -1,0 +1,79 @@
+name: Update Prompts Index
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'prompts/**'
+  workflow_dispatch:
+
+jobs:
+  update-index:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # 获取完整的git历史以便查询文件修改时间
+
+    - name: Generate prompts index
+      run: |
+        # 确保输出目录存在
+        mkdir -p prompts
+
+        # 生成 index.json
+        echo '[' > prompts/index.json
+
+        first=true
+        for file in prompts/*.md; do
+          # 检查文件是否真实存在（避免 *.md 匹配不到文件的情况）
+          [ -f "$file" ] || continue
+
+          # 获取文件名（不含路径）
+          filename=$(basename "$file")
+
+          # 获取文件的最后修改时间（Git 提交时间）
+          last_modified=$(git log -1 --format="%aI" --follow -- "$file" 2>/dev/null || echo "$(date -Iseconds)")
+
+          # 添加逗号分隔符（除了第一个）
+          if [ "$first" = false ]; then
+            echo ',' >> prompts/index.json
+          fi
+          first=false
+
+          # 生成 JSON 条目，确保正确转义
+          cat << EOF >> prompts/index.json
+  {
+    "filename": "$(echo "$filename" | sed 's/"/\\"/g')",
+    "lastModified": "$last_modified"
+  }
+EOF
+        done
+
+        echo ']' >> prompts/index.json
+
+        # 美化 JSON 格式
+        if command -v jq >/dev/null 2>&1; then
+          jq '.' prompts/index.json > prompts/index.json.tmp && mv prompts/index.json.tmp prompts/index.json
+        fi
+
+        echo "Generated index.json:"
+        cat prompts/index.json
+
+    - name: Commit and push if changed
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+
+        # 检查是否有变化
+        if git diff --quiet prompts/index.json; then
+          echo "No changes in index.json"
+        else
+          git add prompts/index.json
+          git commit -m "Auto-update prompts index.json"
+          git push
+        fi
+
+permissions:
+  contents: write
